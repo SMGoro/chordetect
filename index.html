@@ -17,6 +17,79 @@
     <link rel="stylesheet" type="text/css" href="css/piano.css" />
     <link rel="stylesheet" type="text/css" href="css/iview.css" />
     <link rel="stylesheet" type="text/css" href="css/chord_namer.css" />
+    <style>
+        .midi-player-panel {
+            padding: 20px;
+        }
+        
+        .midi-controls {
+            display: flex;
+            gap: 10px;
+            margin-bottom: 20px;
+            flex-wrap: wrap;
+        }
+        
+        .midi-file-controls {
+            display: flex;
+            gap: 10px;
+            margin-bottom: 20px;
+        }
+        
+        .midi-progress {
+            margin-bottom: 20px;
+        }
+        
+        .time-display {
+            display: flex;
+            justify-content: space-between;
+            margin-bottom: 10px;
+            font-family: monospace;
+            font-size: 14px;
+            color: #666;
+        }
+        
+        .midi-status {
+            text-align: center;
+            padding: 10px;
+            border-radius: 4px;
+            font-weight: bold;
+        }
+        
+        .status-playing {
+            color: #19be6b;
+            background-color: #f6ffed;
+        }
+        
+        .status-paused {
+            color: #ff9900;
+            background-color: #fff7e6;
+        }
+        
+        .status-recording {
+            color: #ed4014;
+            background-color: #fff2f0;
+            animation: pulse 1s infinite;
+        }
+        
+        .status-stopped {
+            color: #999;
+            background-color: #f5f5f5;
+        }
+        
+        @keyframes pulse {
+            0% { opacity: 1; }
+            50% { opacity: 0.5; }
+            100% { opacity: 1; }
+        }
+        
+        .midi-controls .ivu-btn {
+            min-width: 80px;
+        }
+        
+        .midi-file-controls .ivu-btn {
+            min-width: 120px;
+        }
+    </style>
 
     <script src="js/webmidi.js"></script>
     <script src="js/vue.js"></script>
@@ -30,6 +103,8 @@
     <script src="js/chord_name.js"></script>
     <script src="js/gtform.js"></script>
     <script src="js/vue-metronome.js"></script>
+    <script src="js/midi-player.js"></script>
+    <script src="js/midi-utils.js"></script>
 </head>
 <body>
 
@@ -92,7 +167,61 @@
                     <i-option v-for="input in WebMidi.inputs" :value="input.id" :key="input.id">{{ input.name }}</i-option>
                 </i-select>
             </i-tab-pane>
-            <i-tab-pane :label="$t('audio')" name="tab3">
+            <i-tab-pane :label="$t('midiPlayer')" name="tab3">
+                <div class="midi-player-panel">
+                    <div class="midi-controls">
+                        <i-button type="primary" icon="ios-play" @click="playMidi" :disabled="!midiPlayer.hasMidiFile">
+                            {{ $t('play') }}
+                        </i-button>
+                        <i-button type="warning" icon="ios-pause" @click="pauseMidi" :disabled="!midiPlayer.isPlaying">
+                            {{ $t('pause') }}
+                        </i-button>
+                        <i-button type="error" icon="ios-square" @click="stopMidi" :disabled="!midiPlayer.isPlaying && !midiPlayer.isPaused">
+                            {{ $t('stop') }}
+                        </i-button>
+                        <i-button type="success" icon="ios-recording" @click="startRecording" :disabled="midiPlayer.isRecording">
+                            {{ $t('record') }}
+                        </i-button>
+                        <i-button type="error" icon="ios-square" @click="stopRecording" :disabled="!midiPlayer.isRecording">
+                            {{ $t('stopRecord') }}
+                        </i-button>
+                    </div>
+                    
+                    <div class="midi-file-controls">
+                        <input type="file" id="midiFileInput" accept=".mid,.midi" @change="loadMidiFile" style="display: none;">
+                        <i-button @click="document.getElementById('midiFileInput').click()" icon="ios-folder-open">
+                            {{ $t('loadMidi') }}
+                        </i-button>
+                        <i-button @click="exportMidi" icon="ios-download" :disabled="!midiPlayer.hasRecordedData">
+                            {{ $t('exportMidi') }}
+                        </i-button>
+                    </div>
+
+                    <div class="midi-progress" v-if="midiPlayer.hasMidiFile">
+                        <div class="time-display">
+                            <span>{{ formatTime(midiPlayer.currentTime) }}</span>
+                            <span>/</span>
+                            <span>{{ formatTime(midiPlayer.totalTime) }}</span>
+                        </div>
+                        <Slider 
+                            v-model="midiPlayer.progress" 
+                            :min="0" 
+                            :max="100" 
+                            :step="0.1"
+                            @on-input="seekMidi"
+                            show-tip="always">
+                        </Slider>
+                    </div>
+
+                    <div class="midi-status">
+                        <span v-if="midiPlayer.isPlaying" class="status-playing">{{ $t('play') }}</span>
+                        <span v-else-if="midiPlayer.isPaused" class="status-paused">{{ $t('pause') }}</span>
+                        <span v-else-if="midiPlayer.isRecording" class="status-recording">{{ $t('recording') }}</span>
+                        <span v-else class="status-stopped">{{ $t('noMidiLoaded') }}</span>
+                    </div>
+                </div>
+            </i-tab-pane>
+            <i-tab-pane :label="$t('audio')" name="tab4">
                 <span>{{ $t('metronome') }}</span>:
                 <i-switch class="iSwitch" v-model="switchMetronomePanel" @on-change="changeSwitchMetronomePanel">
                     <Icon type="md-checkmark" slot="open"></Icon>
@@ -116,7 +245,7 @@
                     </i-col>
                 </Row>
             </i-tab-pane>
-            <i-tab-pane :label="$t('other')" name="tab4">
+            <i-tab-pane :label="$t('other')" name="tab5">
                 <div>
                     <span>{{ $t('github') }}</span>:
                     <Tooltip :content="$t('githubHint')" placement="right">

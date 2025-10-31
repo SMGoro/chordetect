@@ -341,6 +341,18 @@ var app = new Vue({
         chordChecks: null,
         modalDonate: false,
         modalGroup: false,
+        // MIDI播放器相关数据
+        midiPlayer: {
+            instance: null,
+            hasMidiFile: false,
+            isPlaying: false,
+            isPaused: false,
+            isRecording: false,
+            currentTime: 0,
+            totalTime: 0,
+            progress: 0,
+            hasRecordedData: false
+        },
     },
     created: function () {
         this.scorePanelWidth = scorePanelBaseWidthHeight * this.scorePanelScale
@@ -371,6 +383,9 @@ var app = new Vue({
         this.initKeyboard();
 
         this.initScore()
+        
+        // 初始化MIDI播放器
+        this.initMidiPlayer()
     },
     watch: {
         selectedMidiInputId(newMidiInputId) {
@@ -393,6 +408,16 @@ var app = new Vue({
                     MIDI.setVolume(0, this.muteCheckbox ? 0 : this.volumeSlider * 3);
                     MIDI.noteOn(0, event.note.number, event.velocity * 127, 0);
 
+                    // 录制MIDI事件
+                    if (this.midiPlayer.instance) {
+                        this.midiPlayer.instance.recordMidiEvent({
+                            type: 'noteon',
+                            note: event.note.number,
+                            velocity: event.velocity,
+                            channel: 0
+                        });
+                    }
+
                     this.genChords()
                 });
                 this.midiInput.addListener('noteoff', 'all', (event) => {
@@ -407,6 +432,16 @@ var app = new Vue({
                         this.keys[note].pushed = false;
 
                         this.refreshScore()
+
+                        // 录制MIDI事件
+                        if (this.midiPlayer.instance) {
+                            this.midiPlayer.instance.recordMidiEvent({
+                                type: 'noteoff',
+                                note: event.note.number,
+                                velocity: 0,
+                                channel: 0
+                            });
+                        }
 
                         this.genChords()
                     }
@@ -905,6 +940,140 @@ var app = new Vue({
             this.refreshScore()
 
             this.genChords()
+        },
+
+        // MIDI播放器相关方法
+        initMidiPlayer() {
+            this.midiPlayer.instance = new MidiPlayer();
+            
+            // 设置回调函数
+            this.midiPlayer.instance.setCallback('onPlay', () => {
+                this.midiPlayer.isPlaying = true;
+                this.midiPlayer.isPaused = false;
+            });
+            
+            this.midiPlayer.instance.setCallback('onPause', () => {
+                this.midiPlayer.isPlaying = false;
+                this.midiPlayer.isPaused = true;
+            });
+            
+            this.midiPlayer.instance.setCallback('onStop', () => {
+                this.midiPlayer.isPlaying = false;
+                this.midiPlayer.isPaused = false;
+                this.midiPlayer.currentTime = 0;
+                this.midiPlayer.progress = 0;
+            });
+            
+            this.midiPlayer.instance.setCallback('onTimeUpdate', (currentTime) => {
+                this.midiPlayer.currentTime = currentTime;
+                this.midiPlayer.progress = this.midiPlayer.instance.getProgress() * 100;
+            });
+            
+            this.midiPlayer.instance.setCallback('onRecordingStart', () => {
+                this.midiPlayer.isRecording = true;
+            });
+            
+            this.midiPlayer.instance.setCallback('onRecordingStop', () => {
+                this.midiPlayer.isRecording = false;
+                this.midiPlayer.hasRecordedData = true;
+            });
+        },
+
+        // 加载MIDI文件
+        loadMidiFile(event) {
+            const file = event.target.files[0];
+            if (!file) return;
+            
+            // 检查文件类型
+            if (!file.name.toLowerCase().match(/\.(mid|midi)$/)) {
+                this.$Message.error('请选择MIDI文件 (.mid 或 .midi)');
+                return;
+            }
+            
+            // 检查文件大小
+            if (file.size > 10 * 1024 * 1024) { // 10MB
+                this.$Message.error('MIDI文件过大，请选择小于10MB的文件');
+                return;
+            }
+            
+            this.$Message.loading({
+                content: '正在加载MIDI文件...',
+                duration: 0
+            });
+            
+            this.midiPlayer.instance.loadMidiFile(file)
+                .then((midiData) => {
+                    this.midiPlayer.hasMidiFile = true;
+                    this.midiPlayer.totalTime = this.midiPlayer.instance.getTotalTime();
+                    this.$Message.destroy();
+                    this.$Message.success(this.$t('midiFileLoaded'));
+                })
+                .catch((error) => {
+                    this.$Message.destroy();
+                    console.error('MIDI文件加载错误:', error);
+                    this.$Message.error('加载MIDI文件失败: ' + error.message);
+                });
+        },
+
+        // 播放MIDI
+        playMidi() {
+            try {
+                this.midiPlayer.instance.play();
+            } catch (error) {
+                this.$Message.error('Failed to play MIDI: ' + error.message);
+            }
+        },
+
+        // 暂停MIDI
+        pauseMidi() {
+            this.midiPlayer.instance.pause();
+        },
+
+        // 停止MIDI
+        stopMidi() {
+            this.midiPlayer.instance.stop();
+        },
+
+        // 开始录制
+        startRecording() {
+            this.midiPlayer.instance.startRecording();
+            this.$Message.success(this.$t('recordingStarted'));
+        },
+
+        // 停止录制
+        stopRecording() {
+            const recordedData = this.midiPlayer.instance.stopRecording();
+            this.$Message.success(this.$t('recordingStopped'));
+        },
+
+        // 导出MIDI
+        exportMidi() {
+            try {
+                const midiData = this.midiPlayer.instance.exportRecordedMidi();
+                const blob = new Blob([midiData], { type: 'audio/midi' });
+                const url = URL.createObjectURL(blob);
+                const a = document.createElement('a');
+                a.href = url;
+                a.download = 'recorded.mid';
+                document.body.appendChild(a);
+                a.click();
+                document.body.removeChild(a);
+                URL.revokeObjectURL(url);
+                this.$Message.success('MIDI file exported successfully');
+            } catch (error) {
+                this.$Message.error('Failed to export MIDI: ' + error.message);
+            }
+        },
+
+        // 跳转到指定时间
+        seekMidi(progress) {
+            const time = (progress / 100) * this.midiPlayer.totalTime;
+            this.midiPlayer.instance.setCurrentTime(time);
+        },
+
+        // 格式化时间显示
+        formatTime(milliseconds) {
+            return this.midiPlayer.instance.formatTime(milliseconds);
         },
     }
 });

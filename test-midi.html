@@ -1,0 +1,416 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>MIDI功能测试</title>
+    <style>
+        body {
+            font-family: Arial, sans-serif;
+            max-width: 800px;
+            margin: 0 auto;
+            padding: 20px;
+        }
+        .test-section {
+            margin-bottom: 30px;
+            padding: 20px;
+            border: 1px solid #ddd;
+            border-radius: 5px;
+        }
+        .test-section h3 {
+            margin-top: 0;
+            color: #333;
+        }
+        .status {
+            padding: 10px;
+            margin: 10px 0;
+            border-radius: 4px;
+        }
+        .status.success {
+            background-color: #d4edda;
+            color: #155724;
+            border: 1px solid #c3e6cb;
+        }
+        .status.error {
+            background-color: #f8d7da;
+            color: #721c24;
+            border: 1px solid #f5c6cb;
+        }
+        .status.info {
+            background-color: #d1ecf1;
+            color: #0c5460;
+            border: 1px solid #bee5eb;
+        }
+        button {
+            padding: 10px 20px;
+            margin: 5px;
+            border: none;
+            border-radius: 4px;
+            cursor: pointer;
+            font-size: 14px;
+        }
+        button.primary {
+            background-color: #007bff;
+            color: white;
+        }
+        button.success {
+            background-color: #28a745;
+            color: white;
+        }
+        button.danger {
+            background-color: #dc3545;
+            color: white;
+        }
+        button:disabled {
+            background-color: #6c757d;
+            cursor: not-allowed;
+        }
+        .progress-bar {
+            width: 100%;
+            height: 20px;
+            background-color: #f0f0f0;
+            border-radius: 10px;
+            overflow: hidden;
+            margin: 10px 0;
+        }
+        .progress-fill {
+            height: 100%;
+            background-color: #007bff;
+            transition: width 0.3s ease;
+        }
+        .time-display {
+            font-family: monospace;
+            font-size: 16px;
+            margin: 10px 0;
+        }
+    </style>
+</head>
+<body>
+    <h1>MIDI功能测试页面</h1>
+    
+    <div class="test-section">
+        <h3>MIDI播放器测试</h3>
+        <div id="playerStatus" class="status info">准备就绪</div>
+        
+        <div>
+            <input type="file" id="midiFileInput" accept=".mid,.midi" style="margin-bottom: 10px;">
+            <br>
+            <button class="primary" onclick="loadMidiFile()">加载MIDI文件</button>
+            <button class="success" onclick="playMidi()" id="playBtn" disabled>播放</button>
+            <button class="primary" onclick="pauseMidi()" id="pauseBtn" disabled>暂停</button>
+            <button class="danger" onclick="stopMidi()" id="stopBtn" disabled>停止</button>
+        </div>
+        
+        <div class="time-display">
+            <span id="currentTime">0:00</span> / <span id="totalTime">0:00</span>
+        </div>
+        
+        <div class="progress-bar">
+            <div class="progress-fill" id="progressFill" style="width: 0%"></div>
+        </div>
+    </div>
+    
+    <div class="test-section">
+        <h3>MIDI录制测试</h3>
+        <div id="recorderStatus" class="status info">准备录制</div>
+        
+        <div>
+            <button class="success" onclick="startRecording()" id="recordBtn">开始录制</button>
+            <button class="danger" onclick="stopRecording()" id="stopRecordBtn" disabled>停止录制</button>
+            <button class="primary" onclick="exportMidi()" id="exportBtn" disabled>导出MIDI</button>
+        </div>
+        
+        <div id="recordedEvents" style="margin-top: 10px;">
+            <strong>录制的事件:</strong> <span id="eventCount">0</span>
+        </div>
+    </div>
+    
+    <div class="test-section">
+        <h3>MIDI工具库测试</h3>
+        <div id="utilsStatus" class="status info">准备测试</div>
+        
+        <div>
+            <button class="primary" onclick="testMidiUtils()">测试MIDI工具库</button>
+            <button class="success" onclick="generateTestFiles()">生成测试MIDI文件</button>
+            <button class="primary" onclick="debugMidiFile()">调试MIDI文件</button>
+        </div>
+        
+        <div style="margin-top: 15px;">
+            <input type="file" id="debugMidiInput" accept=".mid,.midi" style="margin-bottom: 10px;">
+            <br>
+            <textarea id="debugReport" readonly style="width: 100%; height: 200px; font-family: monospace; font-size: 12px; margin-top: 10px;"></textarea>
+        </div>
+    </div>
+
+    <script src="js/midi-utils.js"></script>
+    <script src="js/midi-player.js"></script>
+    <script src="js/test-midi-generator.js"></script>
+    <script src="js/midi-debug.js"></script>
+    <script>
+        let midiPlayer = null;
+        let recordedEvents = [];
+        
+        // 初始化
+        document.addEventListener('DOMContentLoaded', function() {
+            try {
+                midiPlayer = new MidiPlayer();
+                updatePlayerStatus('MIDI播放器初始化成功', 'success');
+                
+                // 设置回调
+                midiPlayer.setCallback('onPlay', () => {
+                    updatePlayerStatus('正在播放', 'success');
+                    updateButtons();
+                });
+                
+                midiPlayer.setCallback('onPause', () => {
+                    updatePlayerStatus('已暂停', 'info');
+                    updateButtons();
+                });
+                
+                midiPlayer.setCallback('onStop', () => {
+                    updatePlayerStatus('已停止', 'info');
+                    updateButtons();
+                });
+                
+                midiPlayer.setCallback('onTimeUpdate', (currentTime) => {
+                    updateTimeDisplay(currentTime);
+                });
+                
+                midiPlayer.setCallback('onRecordingStart', () => {
+                    updateRecorderStatus('正在录制...', 'success');
+                    updateRecordButtons();
+                });
+                
+                midiPlayer.setCallback('onRecordingStop', () => {
+                    updateRecorderStatus('录制完成', 'info');
+                    updateRecordButtons();
+                    document.getElementById('exportBtn').disabled = false;
+                });
+                
+            } catch (error) {
+                updatePlayerStatus('初始化失败: ' + error.message, 'error');
+            }
+        });
+        
+        // 更新播放器状态
+        function updatePlayerStatus(message, type) {
+            const status = document.getElementById('playerStatus');
+            status.textContent = message;
+            status.className = 'status ' + type;
+        }
+        
+        // 更新录制器状态
+        function updateRecorderStatus(message, type) {
+            const status = document.getElementById('recorderStatus');
+            status.textContent = message;
+            status.className = 'status ' + type;
+        }
+        
+        // 更新按钮状态
+        function updateButtons() {
+            const playBtn = document.getElementById('playBtn');
+            const pauseBtn = document.getElementById('pauseBtn');
+            const stopBtn = document.getElementById('stopBtn');
+            
+            playBtn.disabled = !midiPlayer.hasMidiFile || midiPlayer.isPlaying;
+            pauseBtn.disabled = !midiPlayer.isPlaying;
+            stopBtn.disabled = !midiPlayer.isPlaying && !midiPlayer.isPaused;
+        }
+        
+        // 更新录制按钮状态
+        function updateRecordButtons() {
+            const recordBtn = document.getElementById('recordBtn');
+            const stopRecordBtn = document.getElementById('stopRecordBtn');
+            
+            recordBtn.disabled = midiPlayer.isRecording;
+            stopRecordBtn.disabled = !midiPlayer.isRecording;
+        }
+        
+        // 更新时间显示
+        function updateTimeDisplay(currentTime) {
+            const currentTimeEl = document.getElementById('currentTime');
+            const totalTimeEl = document.getElementById('totalTime');
+            const progressFill = document.getElementById('progressFill');
+            
+            currentTimeEl.textContent = formatTime(currentTime);
+            totalTimeEl.textContent = formatTime(midiPlayer.getTotalTime());
+            
+            const progress = midiPlayer.getProgress() * 100;
+            progressFill.style.width = progress + '%';
+        }
+        
+        // 格式化时间
+        function formatTime(milliseconds) {
+            const seconds = Math.floor(milliseconds / 1000);
+            const minutes = Math.floor(seconds / 60);
+            const remainingSeconds = seconds % 60;
+            return `${minutes}:${remainingSeconds.toString().padStart(2, '0')}`;
+        }
+        
+        // 加载MIDI文件
+        function loadMidiFile() {
+            const fileInput = document.getElementById('midiFileInput');
+            const file = fileInput.files[0];
+            
+            if (!file) {
+                updatePlayerStatus('请选择一个MIDI文件', 'error');
+                return;
+            }
+            
+            midiPlayer.loadMidiFile(file)
+                .then(() => {
+                    updatePlayerStatus('MIDI文件加载成功', 'success');
+                    document.getElementById('playBtn').disabled = false;
+                })
+                .catch(error => {
+                    updatePlayerStatus('加载失败: ' + error.message, 'error');
+                });
+        }
+        
+        // 播放MIDI
+        function playMidi() {
+            try {
+                midiPlayer.play();
+            } catch (error) {
+                updatePlayerStatus('播放失败: ' + error.message, 'error');
+            }
+        }
+        
+        // 暂停MIDI
+        function pauseMidi() {
+            midiPlayer.pause();
+        }
+        
+        // 停止MIDI
+        function stopMidi() {
+            midiPlayer.stop();
+        }
+        
+        // 开始录制
+        function startRecording() {
+            recordedEvents = [];
+            midiPlayer.startRecording();
+            updateEventCount();
+        }
+        
+        // 停止录制
+        function stopRecording() {
+            recordedEvents = midiPlayer.stopRecording();
+            updateEventCount();
+        }
+        
+        // 导出MIDI
+        function exportMidi() {
+            try {
+                const midiData = midiPlayer.exportRecordedMidi();
+                const blob = new Blob([midiData], { type: 'audio/midi' });
+                const url = URL.createObjectURL(blob);
+                const a = document.createElement('a');
+                a.href = url;
+                a.download = 'test-recorded.mid';
+                document.body.appendChild(a);
+                a.click();
+                document.body.removeChild(a);
+                URL.revokeObjectURL(url);
+                updateRecorderStatus('MIDI文件导出成功', 'success');
+            } catch (error) {
+                updateRecorderStatus('导出失败: ' + error.message, 'error');
+            }
+        }
+        
+        // 更新事件计数
+        function updateEventCount() {
+            document.getElementById('eventCount').textContent = recordedEvents.length;
+        }
+        
+        // 测试MIDI工具库
+        function testMidiUtils() {
+            try {
+                const utils = new MidiUtils();
+                updateUtilsStatus('MIDI工具库测试通过', 'success');
+                
+                // 测试创建简单的MIDI文件
+                const testEvents = [
+                    {
+                        deltaTime: 0,
+                        status: 0x90,
+                        type: 0x90,
+                        channel: 0,
+                        note: 60,
+                        velocity: 100
+                    },
+                    {
+                        deltaTime: 480,
+                        status: 0x80,
+                        type: 0x80,
+                        channel: 0,
+                        note: 60,
+                        velocity: 0
+                    }
+                ];
+                
+                const midiData = utils.createMidiFile([testEvents]);
+                updateUtilsStatus('MIDI文件创建测试通过，文件大小: ' + midiData.byteLength + ' 字节', 'success');
+                
+            } catch (error) {
+                updateUtilsStatus('测试失败: ' + error.message, 'error');
+            }
+        }
+        
+        // 更新工具库状态
+        function updateUtilsStatus(message, type) {
+            const status = document.getElementById('utilsStatus');
+            status.textContent = message;
+            status.className = 'status ' + type;
+        }
+        
+        // 生成测试MIDI文件
+        function generateTestFiles() {
+            try {
+                const generator = new TestMidiGenerator();
+                generator.downloadTestFiles();
+                updateUtilsStatus('测试MIDI文件生成完成！', 'success');
+            } catch (error) {
+                updateUtilsStatus('生成测试文件失败: ' + error.message, 'error');
+            }
+        }
+        
+        // 调试MIDI文件
+        function debugMidiFile() {
+            const fileInput = document.getElementById('debugMidiInput');
+            const file = fileInput.files[0];
+            
+            if (!file) {
+                updateUtilsStatus('请选择一个MIDI文件进行调试', 'error');
+                return;
+            }
+            
+            const reader = new FileReader();
+            reader.onload = function(e) {
+                try {
+                    const debugger = new MidiDebugger();
+                    const analysis = debugger.analyzeMidiFile(e.target.result);
+                    const report = debugger.generateReport(analysis);
+                    
+                    document.getElementById('debugReport').value = report;
+                    
+                    if (analysis.isValid) {
+                        updateUtilsStatus('MIDI文件调试完成，文件有效', 'success');
+                    } else {
+                        updateUtilsStatus('MIDI文件调试完成，发现问题', 'error');
+                    }
+                } catch (error) {
+                    updateUtilsStatus('调试失败: ' + error.message, 'error');
+                    document.getElementById('debugReport').value = '调试过程中发生错误: ' + error.message;
+                }
+            };
+            
+            reader.onerror = function() {
+                updateUtilsStatus('文件读取失败', 'error');
+            };
+            
+            reader.readAsArrayBuffer(file);
+        }
+    </script>
+</body>
+</html>
